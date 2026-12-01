@@ -1,10 +1,5 @@
 name: 自动更新影视源压缩包
 
-# 防止定时任务和手动触发并发运行，互相 push 撞车
-concurrency:
-  group: update-tvbox
-  cancel-in-progress: false
-
 # 触发方式：
 # 1. 定时触发：每 3 天北京时间 10:00（= UTC 02:00）
 #    注意：GitHub cron 的"每隔 N 天"是相对每月 1 号算的（1/4/7/10...号），
@@ -29,11 +24,11 @@ jobs:
   update:
     runs-on: ubuntu-latest
     steps:
-      # 1. 拉取仓库代码（完整历史，便于后面 rebase）
+      # 1. 拉取仓库代码
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 0   # 完整历史，后面 pull --rebase 才能正常工作
 
       # 2. 下载源压缩包
       - name: 下载压缩包
@@ -95,29 +90,18 @@ jobs:
       - name: 清理
         run: rm -f source.zip
 
-      # 5. 有变更才提交；push 前先 rebase 到远程最新，
-      #    冲突时以本次解压生成的内容为准，避免 non-fast-forward
+      # 5. 有变更才提交，[skip ci] 防止触发新的 workflow 死循环
       - name: 提交变更
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          BRANCH="${GITHUB_REF_NAME}"
-
           git add -A
           if git diff --cached --quiet; then
             echo "内容无变化，跳过提交"
-            exit 0
+          else
+            git commit -m "chore: 自动更新影视源 [skip ci]"
+            # 推之前先拉远程最新，避免 non-fast-forward
+            # -X theirs：冲突时以本次解压生成的内容为准
+            git pull --rebase -X theirs origin "${GITHUB_REF_NAME}"
+            git push
           fi
-
-          # 先在本地提交，保证工作区干净后再同步远程
-          git commit -m "chore: 自动更新影视源 [skip ci]"
-
-          # 关键：先 fetch，再把本地提交 rebase 到远程最新之上。
-          # rebase 时 "ours" = 远程上游，"theirs" = 本次本地提交，
-          # 所以 -X theirs 表示冲突时保留本次解压生成的内容。
-          git fetch origin "$BRANCH"
-          git rebase -X theirs "origin/$BRANCH"
-
-          # 推送到触发时的分支
-          git push origin "HEAD:$BRANCH"
